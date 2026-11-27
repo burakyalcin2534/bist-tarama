@@ -1,0 +1,15 @@
+streamlit
+bottleneck>=1.5.0
+numpy
+pandas
+requests
+tradingview-screener
+scikit-learn
+tabulate
+joblib
+xgboost
+lightgbm
+yfinance
+openpyxl
+websocket-client
+git+https://github.com/rongardF/tvdatafeed
