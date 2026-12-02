@@ -39,12 +39,6 @@ v7.5 SNIPER (bu sürümde eklenen tek katman — tarama/modül/AI/GUI mantığı
   • Sniper günlüğü (tarama_raporlari/sniper_gunluk.csv): her seçimin ertesi açılış sonucunu
     otomatik ölçer → sistemin GERÇEK isabet oranı (karne) her taramada ekrana basılır.
 
-v7.6 TIMESFM (bu sürümde eklenen tek katman — tarama/modül/AI/Sniper/Aşama-2/GUI mantığı DEĞİŞMEDİ):
-  • Aşama 3: tarama sonunda ekrana çıkan TÜM hisselere (Sniper TAM ONAY / KOŞULLU / RED fark etmez)
-    Google TimesFM ile geçmiş fiyattan yükseliş tahmini yapılır ve ayrı bir tablo basılır.
-  • Sniper kararını DEĞİŞTİRMEZ; yalnızca "Sniper Uyumu" sütunuyla yan yana gösterir.
-  • Kurulum otomatik: git+https://github.com/google-research/timesfm.git (+ torch).
-
 KULLANIM : Bu dosyayı çalıştırın — masaüstü uygulaması penceresi açılır.
            '🚀 TARAMAYI BAŞLAT' butonuna basın: sistem ÖNCE gerekli python
            paketlerini kurar/doğrular, SONRA taramayı başlatır.
@@ -5838,18 +5832,16 @@ def run_single_stock_deep_dive(sym, stage2_enabled=True, callback_stage1=None, c
         cprint(f"❌ {sym} analizi tamamlanamadı (yetersiz veri).", C.RED, bold=True)
 
 
-def run_full_pipeline(run_stage2_enabled=True, callback_stage1=None, callback_stage2=None, callback_sniper=None,
-                      run_timesfm_enabled=True, callback_timesfm=None):
+def run_full_pipeline(run_stage2_enabled=True, callback_stage1=None, callback_stage2=None, callback_sniper=None):
     """
     TAM GÜNLÜK AKIŞ:
       Aşama 1 → v7.3 tarama (50 tarama + 15 modül + Master Decision Engine)
       Aşama 2 → Kapanışa Yakın analizi (yalnızca ALİM LİSTESİ, opsiyonel)
     """
-    global _ALIM_HISSELERI, _SON_ANALIZ_VERILERI, _SON_ASAMA2_VERILERI, _SON_REJIM, _SON_SURE, _SON_TIMESFM_VERILERI
+    global _ALIM_HISSELERI, _SON_ANALIZ_VERILERI, _SON_ASAMA2_VERILERI, _SON_REJIM, _SON_SURE
     _ALIM_HISSELERI = []
     _SON_ANALIZ_VERILERI = []
     _SON_ASAMA2_VERILERI = []
-    _SON_TIMESFM_VERILERI = []
     _orijinal_pfr = print_final_report
 
     def _patched_pfr(final_data, regime, total_time):
@@ -5910,339 +5902,8 @@ def run_full_pipeline(run_stage2_enabled=True, callback_stage1=None, callback_st
                     callback_sniper(_sel)
             except Exception as _sn_err:
                 print(f"⚠️ Sniper final karar hatası: {_sn_err}")
-        if run_timesfm_enabled and CFG.get("TIMESFM_ENABLED", True):
-            try:   # v7.6: Aşama 3 — çıktıdaki TÜM hisseler (Sniper RED dahil) için TimesFM tahmini
-                run_timesfm_stage(_SON_ANALIZ_VERILERI, callback_fn=callback_timesfm)
-            except Exception as _tf_err:
-                print(f"⚠️ TimesFM tahmin katmanı hatası: {_tf_err}")
     finally:
         globals()['print_final_report'] = _orijinal_pfr
-
-
-# =============================================================================
-# 19b. v7.6 TIMESFM TAHMİN KATMANI (AŞAMA 3)
-#
-#  Tarama + Sniper + Aşama-2 BİTTİKTEN SONRA, ekrana çıkan TÜM hisselere (Sniper'da
-#  TAM ONAY / KOŞULLU / RED fark etmeksizin) Google Research'ün TimesFM zaman-serisi
-#  modeliyle geçmiş fiyat verisinden YÜKSELİŞ TAHMİNİ yapar ve ayrı bir tablo basar.
-#
-#  ÖNEMLİ: Bu katman hiçbir mevcut tarama / modül / AI / Sniper kararını DEĞİŞTİRMEZ.
-#  Yalnızca onların çıktısını okur ve yanına "ek görüş" üretir.
-#  TimesFM tek değişkenli (yalnızca geçmiş fiyat), sıfır-atış (zero-shot) bir modeldir:
-#  haber, hacim, gap yapısı ya da hissenin KENDİ açılış istatistiğini bilmez.
-#  Tahmin hedefi "D+1 KAPANIŞ"tır (açılış değil) — bu yüzden Sniper'ın yerine değil,
-#  yanında okunmalıdır.
-# =============================================================================
-CFG.update({
-    "TIMESFM_ENABLED"     : True,                              # False → bu katman tamamen atlanır
-    "TIMESFM_REPO"        : "google/timesfm-2.5-200m-pytorch", # Hugging Face model deposu
-    "TIMESFM_HORIZON"     : 5,                                 # Kaç iş günü ilerisi tahmin edilsin (D+1 her zaman ayrıca verilir)
-    "TIMESFM_CONTEXT"     : 512,                               # Modele verilecek son N günlük kapanış (32'nin katı)
-    "TIMESFM_MIN_HISTORY" : 120,                               # Bundan az günlük veri varsa hisse atlanır
-    "TIMESFM_MAX_STOCKS"  : 40,                                # Tek seferde en çok kaç hisse
-    "TIMESFM_UP_PROB"     : 0.55,                              # "YÜKSELİŞ" için min. P(D+1 > bugünkü fiyat)
-    "TIMESFM_STRONG_PROB" : 0.70,                              # "GÜÇLÜ YÜKSELİŞ" için min. olasılık
-    "TIMESFM_STRONG_PCT"  : 0.50,                              # "GÜÇLÜ YÜKSELİŞ" için min. D+1 beklenen getiri (%)
-})
-
-_SON_TIMESFM_VERILERI = []
-_TIMESFM_STATE = {"model": None, "lock": threading.Lock()}
-_TF_LEVELS = np.arange(1, 10) / 10.0          # TimesFM kantilleri: 0.1 ... 0.9
-
-TIMESFM_COLUMNS = (
-    "Hisse", "Sniper", "Fiyat (₺)", "D+1 Tahmin (₺)", "D+1 Beklenen (%)",
-    "D+1 Alt/Üst q10/q90 (%)", "P(D+1 Yükseliş) (%)", "P(D+1 ≥ Hedef) (%)",
-    "Ufuk (gün)", "Ufuk Beklenen (%)", "P(Ufuk Yükseliş) (%)",
-    "TimesFM Kararı", "Sniper Uyumu",
-)
-
-
-def _ensure_timesfm(log_fn=print):
-    """
-    timesfm + torch hazır mı? Değilse kurmayı dener.
-    Başarısız olursa False döner → yalnızca bu katman atlanır, tarama sonuçları etkilenmez.
-    """
-    if _module_available("timesfm") and _module_available("torch"):
-        return True
-
-    log_fn("📦 TimesFM paketleri kontrol ediliyor / kuruluyor (ilk seferde birkaç dakika sürebilir)...")
-    if not _module_available("torch"):
-        log_fn("  ⏳ kuruluyor: torch (büyük bir indirme olabilir)")
-        _pip_install_smart("torch")
-        importlib.invalidate_caches()
-    if not _module_available("timesfm"):
-        log_fn("  ⏳ kuruluyor: git+https://github.com/google-research/timesfm.git")
-        _pip_install_smart("git+https://github.com/google-research/timesfm.git")
-        importlib.invalidate_caches()
-
-    ok_torch = _module_available("torch")
-    ok_tf = _module_available("timesfm")
-    if ok_torch and ok_tf:
-        log_fn("  ✅ TimesFM kuruldu.")
-        return True
-    if not ok_torch:
-        log_fn("  ❌ torch kurulamadı → elle: pip install torch")
-    if not ok_tf:
-        log_fn("  ❌ timesfm kurulamadı → elle: pip install git+https://github.com/google-research/timesfm.git")
-        log_fn("     (Git yüklü olmalı. Python 3.13'te paket kurulamazsa Python 3.11 ile ayrı bir ortam deneyin.)")
-    return False
-
-
-def _timesfm_load_model(log_fn=print):
-    """Modeli bir kez yükler ve önbelleğe alır (sonraki taramalarda tekrar yüklenmez)."""
-    with _TIMESFM_STATE["lock"]:
-        if _TIMESFM_STATE["model"] is not None:
-            return _TIMESFM_STATE["model"]
-        import torch
-        import timesfm
-        try:
-            # Dosyanın başındaki OMP_NUM_THREADS=1 ayarı yalnızca torch'u kısıtlar;
-            # burada sadece torch için çekirdek sayısı açılır (diğer motorlara dokunulmaz).
-            torch.set_num_threads(max(1, (cpu_count() or 2) // 2))
-        except Exception:
-            pass
-        try:
-            torch.set_float32_matmul_precision("high")
-        except Exception:
-            pass
-        log_fn(f"🔮 TimesFM modeli yükleniyor ({CFG['TIMESFM_REPO']}) — ilk çalıştırmada ağırlıklar indirilir...")
-        model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(CFG["TIMESFM_REPO"])
-        model.compile(
-            timesfm.ForecastConfig(
-                max_context=1024,
-                max_horizon=256,
-                normalize_inputs=True,
-                use_continuous_quantile_head=True,
-                force_flip_invariance=True,
-                infer_is_positive=True,
-                fix_quantile_crossing=True,
-            )
-        )
-        _TIMESFM_STATE["model"] = model
-        return model
-
-
-def _tf_fetch_history(sym):
-    """Hissenin günlük (düzeltilmiş) kapanış serisi. Önce Yahoo, olmazsa TradingView."""
-    n_ctx = int(CFG["TIMESFM_CONTEXT"])
-    min_hist = int(CFG["TIMESFM_MIN_HISTORY"])
-    s = None
-    try:
-        df = yf.Ticker(f"{sym}.IS").history(period="5y", interval="1d", auto_adjust=True)
-        if df is not None and not df.empty:
-            s = pd.to_numeric(df["Close"], errors="coerce")
-    except Exception:
-        s = None
-
-    if s is None or s.dropna().shape[0] < min_hist:
-        try:
-            _tvl = TvDatafeed()
-            d2 = safe_api_call(_tvl.get_hist, symbol=sym, exchange='BIST',
-                               interval=Interval.in_daily, n_bars=n_ctx + 60)
-            if d2 is not None and not d2.empty:
-                d2.columns = [str(c).lower() for c in d2.columns]
-                s = pd.to_numeric(d2["close"], errors="coerce")
-        except Exception:
-            pass
-
-    if s is None:
-        return None
-    s = s[~s.index.duplicated(keep="last")].dropna()
-    s = s[s > 0]
-    if len(s) < min_hist:
-        return None
-    return s.tail(n_ctx).astype(float)
-
-
-def _tf_prob_above(qvals, threshold):
-    """9 kantilden (q10..q90) P(fiyat > eşik) yaklaşığı. Uçlarda %10–%90 arasına sıkışır."""
-    q = np.sort(np.asarray(qvals, dtype=float))
-    cdf = float(np.interp(threshold, q, _TF_LEVELS))
-    return float(np.clip(1.0 - cdf, 0.0, 1.0))
-
-
-def _tf_quantiles(q_row):
-    """(H, K) kantil matrisinden (H, 9) q10..q90 çıkarır; desteklenmeyen düzende None."""
-    k = q_row.shape[-1]
-    if k >= 10:
-        return q_row[:, 1:10]      # 0. kanal = ortalama, 1..9 = q10..q90
-    if k == 9:
-        return q_row
-    return None
-
-
-def _tf_decision(d1_pct, p_up):
-    up_p = float(CFG["TIMESFM_UP_PROB"])
-    st_p = float(CFG["TIMESFM_STRONG_PROB"])
-    st_c = float(CFG["TIMESFM_STRONG_PCT"])
-    if p_up is None:   # kantil yoksa yalnızca beklenen getiriye bak
-        return ("↗️ YÜKSELİŞ" if d1_pct > 0.3 else "↘️ DÜŞÜŞ" if d1_pct < -0.3 else "➡️ NÖTR")
-    if p_up >= st_p and d1_pct >= st_c:
-        return "📈 GÜÇLÜ YÜKSELİŞ"
-    if p_up >= up_p and d1_pct > 0:
-        return "↗️ YÜKSELİŞ"
-    if p_up <= (1 - st_p) and d1_pct <= -st_c:
-        return "📉 GÜÇLÜ DÜŞÜŞ"
-    if p_up <= (1 - up_p) and d1_pct < 0:
-        return "↘️ DÜŞÜŞ"
-    return "➡️ NÖTR"
-
-
-def _tf_agreement(rec, decision):
-    """Sniper kararı ile TimesFM yönünü yan yana yorumlar (Sniper kararını DEĞİŞTİRMEZ)."""
-    sn_ok = rec.get("_sn_tier") in ("TAM_ONAY", "KOSULLU")
-    tf_up = "YÜKSELİŞ" in decision
-    tf_dn = "DÜŞÜŞ" in decision
-    if sn_ok and tf_up:
-        return "✅ UYUMLU (ikisi de olumlu)"
-    if sn_ok and tf_dn:
-        return "⚠️ ÇELİŞKİ (Sniper olumlu, TimesFM düşüş)"
-    if sn_ok:
-        return "➖ Sniper olumlu, TimesFM nötr"
-    if tf_up:
-        return "👀 Sniper RED, yalnız TimesFM olumlu"
-    return "⛔ İkisi de olumlu değil"
-
-
-def _tf_build_rows(records, series_map, point, quant, syms, H, T):
-    rows = []
-    rec_by_sym = {str(r.get("Hisse")): r for r in records}
-    for i, sym in enumerate(syms):
-        rec = rec_by_sym.get(sym, {})
-        last = float(series_map[sym].iloc[-1])
-        d1_pt = float(point[i, 0])
-        d1_pct = (d1_pt / last - 1.0) * 100.0
-        hz_pct = (float(point[i, H - 1]) / last - 1.0) * 100.0
-
-        qs = _tf_quantiles(quant[i]) if quant is not None else None
-        if qs is not None:
-            q1, qh = qs[0], qs[H - 1]
-            lo = (float(q1[0]) / last - 1.0) * 100.0
-            hi = (float(q1[-1]) / last - 1.0) * 100.0
-            p_up1 = _tf_prob_above(q1, last)
-            p_tgt = _tf_prob_above(q1, last * (1.0 + T / 100.0))
-            p_upH = _tf_prob_above(qh, last)
-            band, s_p1, s_pt, s_pH = f"{lo:+.2f} / {hi:+.2f}", round(p_up1 * 100, 1), round(p_tgt * 100, 1), round(p_upH * 100, 1)
-        else:
-            p_up1 = None
-            band, s_p1, s_pt, s_pH = "-", "-", "-", "-"
-
-        decision = _tf_decision(d1_pct, p_up1)
-        rows.append({
-            "Hisse": sym,
-            "Sniper": str(rec.get("Sniper", "-")),
-            "Fiyat (₺)": round(last, 2),
-            "D+1 Tahmin (₺)": round(d1_pt, 2),
-            "D+1 Beklenen (%)": round(d1_pct, 2),
-            "D+1 Alt/Üst q10/q90 (%)": band,
-            "P(D+1 Yükseliş) (%)": s_p1,
-            "P(D+1 ≥ Hedef) (%)": s_pt,
-            "Ufuk (gün)": H,
-            "Ufuk Beklenen (%)": round(hz_pct, 2),
-            "P(Ufuk Yükseliş) (%)": s_pH,
-            "TimesFM Kararı": decision,
-            "Sniper Uyumu": _tf_agreement(rec, decision),
-        })
-
-    def _k(r):
-        p = r["P(D+1 Yükseliş) (%)"]
-        return (p if isinstance(p, (int, float)) else -1.0, r["D+1 Beklenen (%)"])
-    rows.sort(key=_k, reverse=True)
-    return rows
-
-
-def print_timesfm_table(rows):
-    T = float(CFG.get("SNIPER_TARGET_GAP_PCT", 1.0))
-    H = int(rows[0]["Ufuk (gün)"]) if rows else int(CFG["TIMESFM_HORIZON"])
-    print("\n\n" + "#" * 78)
-    print(" " * 14 + "TIMESFM YÜKSELİŞ TAHMİNİ TABLOSU (AŞAMA 3)")
-    print("#" * 78)
-    print(tabulate([{k: r[k] for k in TIMESFM_COLUMNS} for r in rows],
-                   headers="keys", tablefmt="fancy_grid"))
-    print("#" * 78)
-    print(f"  • Hedef = D+1 KAPANIŞ ≥ bugünkü fiyat × (1+%{T:g}) | Ufuk = D+{H} (iş günü)")
-    print("  • P(...) değerleri TimesFM kantillerinden (q10–q90) yaklaşık hesaplanır; uçlarda %10–%90'a sıkışır.")
-    print("  • Tabloda Sniper'ın TAM ONAY / KOŞULLU / RED fark etmeksizin tüm hisseler vardır; "
-          "bu tablo Sniper kararını DEĞİŞTİRMEZ.")
-    print("  • TimesFM yalnızca geçmiş fiyata bakar (haber/hacim/gap bilmez) ve AÇILIŞI değil KAPANIŞI tahmin eder. "
-          "Yatırım tavsiyesi değildir.")
-    print("#" * 78 + "\n")
-
-
-def run_timesfm_stage(records, callback_fn=None):
-    """
-    Aşama 3: records (Aşama-1 sonuç kayıtları) içindeki TÜM hisseler için TimesFM tahmini.
-    Sniper'da RED olanlar da dahildir. Hata olursa yalnızca bu katman atlanır.
-    """
-    global _SON_TIMESFM_VERILERI
-    _SON_TIMESFM_VERILERI = []
-
-    syms = []
-    for r in (records or []):
-        s = str(r.get("Hisse", "")).strip().upper()
-        if s and s not in syms:
-            syms.append(s)
-    syms = syms[: int(CFG["TIMESFM_MAX_STOCKS"])]
-
-    if not syms:
-        print("\n[!] TimesFM: tahmin edilecek hisse yok — Aşama 3 atlandı.")
-        if callback_fn:
-            try: callback_fn([])
-            except Exception: pass
-        return []
-
-    banner(f"🔮 AŞAMA 3: TIMESFM YÜKSELİŞ TAHMİNİ — {len(syms)} hisse (Sniper RED dahil)", C.MAGENTA)
-
-    rows = []
-    try:
-        if not _ensure_timesfm(log_fn=print):
-            print("[-] TimesFM kurulamadığı için Aşama 3 atlandı (tarama sonuçları etkilenmedi).")
-            return []
-
-        # 1) Geçmiş veriler
-        print(f"[+] {len(syms)} hisse için günlük geçmiş veri çekiliyor...")
-        series_map = {}
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            for sym, ser in zip(syms, ex.map(_tf_fetch_history, syms)):
-                if ser is None:
-                    print(f"[-] {sym} pas geçildi: yeterli günlük geçmiş veri yok.")
-                else:
-                    series_map[sym] = ser
-        ok_syms = [s for s in syms if s in series_map]
-        if not ok_syms:
-            print("[-] Hiçbir hisse için yeterli geçmiş veri bulunamadı — Aşama 3 atlandı.")
-            return []
-
-        # 2) Model + toplu tahmin
-        model = _timesfm_load_model(log_fn=print)
-        H = max(1, int(CFG["TIMESFM_HORIZON"]))
-        T = float(CFG.get("SNIPER_TARGET_GAP_PCT", 1.0))
-        print(f"[+] TimesFM tahmin üretiyor: {len(ok_syms)} hisse × {H} gün ufuk...")
-        inputs = [series_map[s].values.astype(np.float32) for s in ok_syms]
-        with _TIMESFM_STATE["lock"]:
-            point, quant = model.forecast(horizon=H, inputs=inputs)
-        point = np.asarray(point, dtype=float)
-        quant = np.asarray(quant, dtype=float) if quant is not None else None
-        H = min(H, point.shape[1])
-
-        rows = _tf_build_rows(records, series_map, point, quant, ok_syms, H, T)
-    except Exception as e:
-        print(f"[!] TimesFM Aşama 3 hatası (tarama sonuçları etkilenmedi): {e}")
-        traceback.print_exc(file=sys.stdout)
-        rows = []
-
-    if rows:
-        _SON_TIMESFM_VERILERI = rows
-        print_timesfm_table(rows)
-    else:
-        print("\n[-] TimesFM'den geçerli bir tahmin üretilemedi.")
-
-    if callback_fn:
-        try:
-            callback_fn(rows)
-        except Exception:
-            pass
-    return rows
 
 
 # =============================================================================
@@ -6344,7 +6005,6 @@ class TaramaUygulamasi:
 
         self.data_records = []
         self.stage2_records = []
-        self.timesfm_records = []
         self.stock_map = {}
         self.current_regime = "BULL"
         self.last_scan_time = 0.0
@@ -6459,12 +6119,6 @@ class TaramaUygulamasi:
                        activebackground=self.CARD, activeforeground=self.FG,
                        selectcolor=self.LOG_BG, font=("Segoe UI", 9)).pack(side="left", padx=6)
 
-        self.timesfm_var = tk.BooleanVar(value=bool(CFG.get("TIMESFM_ENABLED", True)))
-        tk.Checkbutton(left_ctrl, text="TimesFM Tahmini",
-                       variable=self.timesfm_var, bg=self.CARD, fg=self.FG,
-                       activebackground=self.CARD, activeforeground=self.FG,
-                       selectcolor=self.LOG_BG, font=("Segoe UI", 9)).pack(side="left", padx=6)
-
         self._btn_start = tk.Button(left_ctrl, text="🚀 TAM TARAMAYI BAŞLAT",
                                     font=("Segoe UI", 10, "bold"),
                                     bg=self.ACCENT, fg="#ffffff",
@@ -6542,7 +6196,6 @@ class TaramaUygulamasi:
         self.tab_modules  = tk.Frame(self.notebook, bg=self.BG)
         self.tab_risk     = tk.Frame(self.notebook, bg=self.BG)
         self.tab_stage2   = tk.Frame(self.notebook, bg=self.BG)
-        self.tab_timesfm  = tk.Frame(self.notebook, bg=self.BG)
         self.tab_settings = tk.Frame(self.notebook, bg=self.BG)
         self.tab_logs     = tk.Frame(self.notebook, bg=self.BG)
 
@@ -6551,7 +6204,6 @@ class TaramaUygulamasi:
         self.notebook.add(self.tab_modules,  text=" 🔬 3. 15 Modül & İstihbarat ")
         self.notebook.add(self.tab_risk,     text=" 🛡️ 4. Portföy & Kelly/VaR ")
         self.notebook.add(self.tab_stage2,   text=" ⚡ 5. Aşama 2 (Saatlik Gap-Up) ")
-        self.notebook.add(self.tab_timesfm,  text=" 🔮 5b. TimesFM Tahmini ")
         self.notebook.add(self.tab_settings, text=" ⚙️ 6. Parametre Ayarları ")
         self.notebook.add(self.tab_logs,     text=" 💻 7. Canlı Konsol Logu ")
 
@@ -6560,7 +6212,6 @@ class TaramaUygulamasi:
         self._build_tab_modules()
         self._build_tab_risk()
         self._build_tab_stage2()
-        self._build_tab_timesfm()
         self._build_tab_settings()
         self._build_tab_logs()
 
@@ -6882,46 +6533,6 @@ class TaramaUygulamasi:
         yss2.grid(row=0, column=1, sticky="ns")
         tfs2.rowconfigure(0, weight=1)
         tfs2.columnconfigure(0, weight=1)
-
-    # ── SEKME 5b: TIMESFM YÜKSELİŞ TAHMİNİ (v7.6) ───────────────────────────
-    def _build_tab_timesfm(self):
-        top_tf = tk.Frame(self.tab_timesfm, bg=self.PANEL, padx=12, pady=8)
-        top_tf.pack(fill="x", pady=(6, 6))
-
-        tk.Label(top_tf,
-                 text="🔮 AŞAMA 3: TIMESFM YÜKSELİŞ TAHMİNİ — çıktıdaki tüm hisseler (Sniper RED dahil)",
-                 bg=self.PANEL, fg=self.GREEN, font=("Segoe UI", 10, "bold")).pack(side="left")
-
-        tk.Button(top_tf, text="▶️ TimesFM'i Mevcut Sonuçlar İçin Şimdi Çalıştır",
-                  bg=self.ACCENT, fg="#ffffff", font=("Segoe UI", 9, "bold"),
-                  relief="flat", padx=10, pady=4, cursor="hand2",
-                  command=self.timesfm_manuel_calistir).pack(side="right")
-
-        tf_cols = ("Sira",) + tuple(TIMESFM_COLUMNS)
-        tftf = tk.Frame(self.tab_timesfm, bg=self.BG)
-        tftf.pack(fill="both", expand=True)
-        self.tree_tf = ttk.Treeview(tftf, columns=tf_cols, show="headings")
-        ys_tf = ttk.Scrollbar(tftf, orient="vertical", command=self.tree_tf.yview)
-        xs_tf = ttk.Scrollbar(tftf, orient="horizontal", command=self.tree_tf.xview)
-        self.tree_tf.configure(yscrollcommand=ys_tf.set, xscrollcommand=xs_tf.set)
-
-        wide = {"TimesFM Kararı": 150, "Sniper Uyumu": 270, "Sniper": 130, "D+1 Alt/Üst q10/q90 (%)": 170, "Sira": 45, "Hisse": 80}
-        for c in tf_cols:
-            self.tree_tf.heading(c, text=c, command=lambda _c=c: self._sort_treeview(self.tree_tf, _c, False))
-            self.tree_tf.column(c, width=wide.get(c, 125), anchor="center", stretch=False)
-        self.tree_tf.tag_configure("up", foreground=self.GREEN)
-        self.tree_tf.tag_configure("down", foreground=self.RED)
-
-        self.tree_tf.grid(row=0, column=0, sticky="nsew")
-        ys_tf.grid(row=0, column=1, sticky="ns")
-        xs_tf.grid(row=1, column=0, sticky="ew")
-        tftf.rowconfigure(0, weight=1)
-        tftf.columnconfigure(0, weight=1)
-
-        tk.Label(self.tab_timesfm,
-                 text="TimesFM yalnızca geçmiş fiyata bakar (haber/hacim/gap bilmez) ve D+1 KAPANIŞI tahmin eder. "
-                      "Sniper kararını değiştirmez; ek görüş olarak okuyun. Yatırım tavsiyesi değildir.",
-                 bg=self.BG, fg=self.DIM, font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(2, 6))
 
     # ── SEKME 6: GELİŞMİŞ PARAMETRE AYARLARI ────────────────────────────────
     def _build_tab_settings(self):
@@ -7351,16 +6962,6 @@ class TaramaUygulamasi:
                     vals.append(rec.get(c, "-"))
             self.tree_s2.insert("", "end", values=vals)
 
-    def _populate_timesfm_view(self):
-        for item in self.tree_tf.get_children():
-            self.tree_tf.delete(item)
-        cols = self.tree_tf["columns"]
-        for idx, rec in enumerate(self.timesfm_records, start=1):
-            vals = [idx if c == "Sira" else rec.get(c, "-") for c in cols]
-            dec = str(rec.get("TimesFM Kararı", ""))
-            tag = "up" if "YÜKSELİŞ" in dec else ("down" if "DÜŞÜŞ" in dec else "")
-            self.tree_tf.insert("", "end", values=vals, tags=(tag,) if tag else ())
-
     # ── AYARLARI UYGULAMA ───────────────────────────────────────────────────
     def _apply_settings(self):
         int_keys = {"TOP_N_BULL", "TOP_N_BEAR", "MAX_WORKERS_SCAN", "SNIPER_MAX_PICKS"}
@@ -7476,9 +7077,6 @@ class TaramaUygulamasi:
                     self._populate_stage2_view()
                 elif kind == "SNIPER_DATA":
                     self._update_sniper_kpi(payload)
-                elif kind == "TIMESFM_DATA":
-                    self.timesfm_records = payload
-                    self._populate_timesfm_view()
                 elif kind == "DONE":
                     self.progress["value"] = 100
                     self._on_done()
@@ -7509,8 +7107,6 @@ class TaramaUygulamasi:
             return
         self._sync_Quick_cfg()
         stage2 = bool(self.stage2_var.get())
-        self.timesfm_records = []          # v7.6: eski TimesFM sonuçları yeni taramada görünmesin
-        self._populate_timesfm_view()
 
         self._running = True
         self._start_time = time.time()
@@ -7547,9 +7143,7 @@ class TaramaUygulamasi:
                     run_stage2_enabled=stage2,
                     callback_stage1=lambda recs, reg, tt: q.put(("STAGE1_DATA", (recs, reg, tt))),
                     callback_stage2=lambda s2: q.put(("STAGE2_DATA", s2)),
-                    callback_sniper=lambda sel: q.put(("SNIPER_DATA", sel)),
-                    run_timesfm_enabled=bool(self.timesfm_var.get()),
-                    callback_timesfm=lambda tf: q.put(("TIMESFM_DATA", tf))
+                    callback_sniper=lambda sel: q.put(("SNIPER_DATA", sel))
                 )
             finally:
                 sys.stdout = _old_stdout
@@ -7646,36 +7240,6 @@ class TaramaUygulamasi:
 
         threading.Thread(target=_w, daemon=True).start()
 
-    def timesfm_manuel_calistir(self):
-        if self._running:
-            return
-        if not self.data_records:
-            messagebox.showinfo("Hisse Yok", "Önce tarama çalıştırın; TimesFM, tarama çıktısındaki hisselere uygulanır.")
-            return
-
-        self._running = True
-        self._start_time = time.time()
-        self._btn_start.config(state="disabled")
-        self._btn_single.config(state="disabled")
-        kayitlar = list(self.data_records)
-
-        def _w():
-            q = self._logq
-            _old_stdout = sys.stdout
-            _writer = _QueueWriter(q)
-            sys.stdout = _writer
-            try:
-                run_timesfm_stage(kayitlar, callback_fn=lambda tf: q.put(("TIMESFM_DATA", tf)))
-                q.put(("LOG", "🏁 TIMESFM TAHMİNİ TAMAMLANDI ✅"))
-            except Exception as e:
-                q.put(("LOG", f"❌ TimesFM hatası: {e}"))
-            finally:
-                sys.stdout = _old_stdout
-                _writer.flush()
-                q.put(("DONE", None))
-
-        threading.Thread(target=_w, daemon=True).start()
-
     def _on_done(self):
         self._running = False
         self._btn_start.config(state="normal", text="🚀 TAM TARAMAYI BAŞLAT")
@@ -7710,8 +7274,6 @@ class TaramaUygulamasi:
                 df_clean.to_excel(writer, sheet_name="Master_Conviction", index=False)
                 if self.stage2_records:
                     pd.DataFrame(self.stage2_records).to_excel(writer, sheet_name="Asama2_Saatlik_GapUp", index=False)
-                if self.timesfm_records:
-                    pd.DataFrame(self.timesfm_records).to_excel(writer, sheet_name="TimesFM_Tahmin", index=False)
             self._status_var.set(f"Durum: Excel raporu kaydedildi → {yol}")
             messagebox.showinfo("Excel Kaydedildi", f"Detaylı Excel raporu başarıyla oluşturuldu:\n{yol}")
         except Exception as e:
