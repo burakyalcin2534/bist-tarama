@@ -12,3 +12,5 @@ yfinance
 openpyxl
 websocket-client
 git+https://github.com/rongardF/tvdatafeed
+git+https://github.com/google-research/timesfm.git
+--extra-index-url https://download.pytorch.org/whl/cpu
