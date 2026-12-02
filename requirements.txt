@@ -3,7 +3,7 @@ bottleneck>=1.5.0
 numpy
 pandas
 requests
-git+[https://github.com/shner-elmo/TradingView-Screener.git](https://github.com/shner-elmo/TradingView-Screener.git)
+git+https://github.com/shner-elmo/TradingView-Screener.git
 scikit-learn
 tabulate
 joblib
